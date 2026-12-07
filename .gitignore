@@ -1,0 +1,6 @@
+# Build output (produced by build.ps1 / CI)
+dist/
+obj/
+bin/
+*.zip
+*.sha256

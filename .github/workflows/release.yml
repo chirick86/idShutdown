@@ -1,0 +1,61 @@
+name: Release
+
+# Runs when a version tag (e.g. v26.12.6) is pushed.
+# Can also be started manually from the Actions tab: it then builds and uploads
+# the zip as a workflow artifact, without creating a GitHub release.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to create the release and upload its files
+
+jobs:
+  build:
+    runs-on: windows-latest   # has VS Build Tools (Roslyn csc) and .NET Framework 4.x
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        shell: pwsh
+        run: |
+          $m = Select-String -Path src/Common.cs -Pattern 'Version\s*=\s*"([^"]+)"'
+          if (-not $m) { throw 'Version constant not found in src/Common.cs' }
+          $ver = $m.Matches[0].Groups[1].Value
+          if ('${{ github.ref_type }}' -eq 'tag') {
+            $tag = '${{ github.ref_name }}'.TrimStart('v')
+            if ($tag -ne $ver) { throw "Tag v$tag does not match Version $ver in src/Common.cs" }
+          }
+          "VERSION=$ver" >> $env:GITHUB_ENV
+
+      - name: Build
+        shell: pwsh
+        run: ./build.ps1
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $zip = "idShutdown-$env:VERSION.zip"
+          Compress-Archive -Path dist/idShutdown -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zip" | Set-Content -Encoding ascii "$zip.sha256"
+          "ZIP=$zip" >> $env:GITHUB_ENV
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: idShutdown-${{ env.VERSION }}
+          path: |
+            ${{ env.ZIP }}
+            ${{ env.ZIP }}.sha256
+
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: idShutdown ${{ env.VERSION }}
+          generate_release_notes: true
+          files: |
+            ${{ env.ZIP }}
+            ${{ env.ZIP }}.sha256
